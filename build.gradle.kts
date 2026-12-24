@@ -89,6 +89,7 @@ subprojects {
     dependencies {
         val implementation by configurations
         val cloudstream by configurations
+        val compileOnly by configurations
 
         cloudstream("com.lagradost:cloudstream3:pre-release")
 
@@ -113,4 +114,3 @@ subprojects {
 tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
 }
-
