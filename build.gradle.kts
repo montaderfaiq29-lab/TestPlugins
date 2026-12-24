@@ -11,8 +11,9 @@ buildscript {
     }
     dependencies {
         classpath("com.android.tools.build:gradle:7.4.2")
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.0")
-        classpath("com.github.recloudstream:gradle:master-SNAPSHOT")
+        // Cloudstream gradle plugin (الإصدار الصحيح)
+        classpath("com.github.recloudstream:gradle:-SNAPSHOT")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.0")
     }
 }
 
@@ -36,7 +37,6 @@ subprojects {
     apply(plugin = "com.lagradost.cloudstream3.gradle")
 
     cloudstream {
-        // يمكنك تعديل اسم المستودع هنا
         repository = "https://github.com/montaderfaiq29-lab/TestPlugins"
     }
 
@@ -66,7 +66,7 @@ subprojects {
     dependencies {
         "compileOnly"("com.lagradost:cloudstream3:pre-release")
         "compileOnly"("org.jspecify:jspecify:1.0.0")
-        "implementation"("org.jetbrains.kotlin:kotlin-stdlib:2.4.0")
+        "implementation"("org.jetbrains.kotlin:kotlin-stdlib:2.1.0")
         "implementation"("com.github.Blatzar:NiceHttp:0.3.4")
         "implementation"("org.jsoup:jsoup:1.17.2")
         "implementation"("com.fasterxml.jackson.module:jackson-module-kotlin:2.15.2")
