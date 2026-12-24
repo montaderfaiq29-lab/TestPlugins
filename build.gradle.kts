@@ -52,13 +52,13 @@ subprojects {
     cloudstream {
         setRepo(
             System.getenv("GITHUB_REPOSITORY")
-                ?: "https://github.com/Abodabodd/re-3arabi/"
+                ?: "https://github.com/montaderfaiq29-lab/TestPlugins"
         )
-        authors = listOf("Abodabodd")
+        authors = listOf("montaderfaiq29-lab")
     }
 
     android {
-        namespace = "com.Abodabodd"
+        namespace = "com.example"
 
         defaultConfig {
             minSdk = 21
@@ -106,6 +106,7 @@ subprojects {
         implementation("androidx.browser:browser:1.9.0")
         implementation("androidx.room:room-ktx:2.8.0")
         implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.0")
+        compileOnly("org.jspecify:jspecify:1.0.0")
     }
 }
 
