@@ -312,3 +312,5 @@ class ExampleProvider : MainAPI() {
         )
         return candidates.firstOrNull { it.startsWith("http") }
     }
+
+    
