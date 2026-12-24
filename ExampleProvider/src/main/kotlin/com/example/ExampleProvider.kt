@@ -7,7 +7,7 @@ import org.jsoup.nodes.Element
 import java.net.URLEncoder
 
 // =====================================================================
-// 1) ضع رابط الموقع هنا فقط (بدون / في النهاية)
+// 1) ضع رابط موقعك هنا فقط (بدون / في النهاية)
 // =====================================================================
 const val BASE_URL = "https://www.arabx.cam"
 
@@ -54,14 +54,14 @@ class ExampleProvider : MainAPI() {
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse? {
         val path = SECTION_PATHS[request.data] ?: "/"
-        val candidates = buildList {
-            if (page <= 1) {
-                add("$siteUrl$path")
-            } else {
-                add("$siteUrl$path?page=$page")
-                add("$siteUrl$path/page/$page")
-                add("$siteUrl/page/$page")
-            }
+        val candidates = mutableListOf<String>()
+
+        if (page <= 1) {
+            candidates.add("$siteUrl$path")
+        } else {
+            candidates.add("$siteUrl$path?page=$page")
+            candidates.add("$siteUrl$path/page/$page")
+            candidates.add("$siteUrl/page/$page")
         }
 
         for (url in candidates.distinct()) {
@@ -210,7 +210,7 @@ class ExampleProvider : MainAPI() {
                     newExtractorLink(
                         source = this.name,
                         name = if (link.contains("master.m3u8", true)) "HLS Master (Auto)" else "HLS Stream",
-                            url = link,
+                        url = link,
                         type = ExtractorLinkType.M3U8
                     ) {
                         this.referer = PLAYER_REFERER
@@ -312,5 +312,158 @@ class ExampleProvider : MainAPI() {
         )
         return candidates.firstOrNull { it.startsWith("http") }
     }
+    private fun extractTitle(doc: Document): String? {
+        return listOfNotNull(
+            doc.selectFirst("h1")?.text()?.takeIf { it.isNotBlank() },
+            doc.selectFirst("meta[property=og:title]")?.attr("content")?.takeIf { it.isNotBlank() },
+            doc.title().takeIf { it.isNotBlank() }
+        ).firstOrNull()?.trim()
+    }
 
-    
+    private fun extractPoster(doc: Document): String? {
+        return listOfNotNull(
+            doc.selectFirst("meta[property=og:image]")?.attr("content")?.takeIf { it.startsWith("http") },
+            doc.selectFirst(".poster img, .movie-poster img, img.poster")?.let { extractImageUrl(it) }
+        ).firstOrNull()
+    }
+
+    private fun extractPlot(doc: Document): String? {
+        return listOfNotNull(
+            doc.selectFirst("meta[name=description]")?.attr("content")?.takeIf { it.isNotBlank() },
+            doc.selectFirst(".description, .synopsis, .story, .plot, .overview")?.text()?.takeIf { it.isNotBlank() },
+            doc.select("p").firstOrNull { it.text().length > 40 }?.text()
+        ).firstOrNull()?.trim()
+    }
+
+    private fun extractWatchOrPlayerUrl(doc: Document, fallbackUrl: String): String? {
+        val selectors = listOf(
+            "a[href*=/watch/]", "a[href*=/play/]", "a[href*=/player/]", "a[href*=episode]",
+            "button[data-href]", "button[data-url]", "[onclick*=play]", "iframe[src]"
+        )
+        for (sel in selectors) {
+            val el = doc.selectFirst(sel) ?: continue
+            val candidate = el.absUrl("href").ifBlank { el.absUrl("src") }
+                .ifBlank { el.attr("data-href") }
+                .ifBlank { el.attr("data-url") }
+            if (candidate.startsWith("http")) return candidate
+        }
+        return fallbackUrl
+    }
+
+    private fun extractEpisodes(doc: Document, baseUrl: String): List<Pair<String, String>> {
+        val result = linkedMapOf<String, String>()
+        val selectors = listOf(
+            ".episodes a[href]", ".episode-list a[href]", "a[href*=episode]",
+            "a[href*=watch]", ".server a[href]", ".playlist a[href]"
+        )
+        for (sel in selectors) {
+            for (a in doc.select(sel)) {
+                val href = a.absUrl("href").ifBlank { a.attr("href") }
+                if (!href.startsWith("http")) continue
+                val name = a.text().trim().ifBlank { a.attr("title").trim() }
+                result.putIfAbsent(href, name)
+            }
+        }
+        return result.entries.map { it.value to it.key }
+    }
+
+    private fun normalizeText(raw: String): String {
+        return raw
+            .replace("\\/", "/")
+            .replace("\\u0026", "&")
+            .replace("\\u003d", "=")
+            .replace("\\u002F", "/")
+            .replace("\\u002f", "/")
+            .replace("&amp;", "&")
+    }
+
+    private fun extractFromText(
+        text: String,
+        foundM3u8: MutableSet<String>,
+        subtitlesFound: MutableSet<String>
+    ) {
+        val masterRegex = Regex("""https?://[^"'\s<>]+?/master\.m3u8(?:\?[^"'\s<>]*)?""", RegexOption.IGNORE_CASE)
+        val indexRegex = Regex("""https?://[^"'\s<>]+?/hls2/\d+/\d+/[a-zA-Z0-9]+_n/index-v\d+-a\d+\.m3u8(?:\?[^"'\s<>]*)?""", RegexOption.IGNORE_CASE)
+        val anyM3u8Regex = Regex("""https?://[^"'\s<>]+?\.m3u8(?:\?[^"'\s<>]*)?""", RegexOption.IGNORE_CASE)
+        val subRegex = Regex("""https?://[^"'\s<>]+?\.(?:vtt|srt)(?:\?[^"'\s<>]*)?""", RegexOption.IGNORE_CASE)
+
+        masterRegex.findAll(text).forEach { foundM3u8.add(it.value.trim()) }
+        indexRegex.findAll(text).forEach { foundM3u8.add(it.value.trim()) }
+        anyM3u8Regex.findAll(text).forEach { foundM3u8.add(it.value.trim()) }
+        subRegex.findAll(text).forEach { subtitlesFound.add(it.value.trim()) }
+    }
+
+    private fun rebuildFromHashes(text: String, foundM3u8: MutableSet<String>) {
+        val pathRegex = Regex("""/hls2/(\d+)/(\d+)/([a-zA-Z0-9]{6,20})_n/""")
+        val hash12Regex = Regex("""([a-zA-Z0-9]{12})_n""")
+        val thumbHashRegex = Regex("""([a-zA-Z0-9]{12})_z\.jpg""")
+        val domains = listOf("https://s1.playiri.com", "https://oro4.xyz")
+
+        pathRegex.findAll(text).forEach { m ->
+            val dir1 = m.groupValues[1]
+            val dir2 = m.groupValues[2]
+            val hash = m.groupValues[3]
+            domains.forEach { domain ->
+                foundM3u8.add("$domain/hls2/$dir1/$dir2/${hash}_n/index-v1-a1.m3u8")
+            }
+        }
+
+        val hashes = linkedSetOf<String>()
+        hash12Regex.findAll(text).forEach { hashes.add(it.groupValues[1]) }
+        thumbHashRegex.findAll(text).forEach { hashes.add(it.groupValues[1]) }
+
+        hashes.forEach { hash ->
+            domains.forEach { domain ->
+                foundM3u8.add("$domain/hls2/01/00001/${hash}_n/index-v1-a1.m3u8")
+            }
+        }
+    }
+
+    private fun collectEmbedAndMediaUrls(doc: Document, baseUrl: String, urlsToScan: MutableSet<String>) {
+        val selectors = listOf(
+            "iframe[src]", "iframe[data-src]", "embed[src]", "video[src]",
+            "video source[src]", "source[src]", "object[data]"
+        )
+        for (sel in selectors) {
+            for (el in doc.select(sel)) {
+                val url = el.absUrl("src").ifBlank { el.absUrl("data-src") }
+                    .ifBlank { el.absUrl("data") }
+                    .ifBlank { el.attr("src") }
+                if (url.startsWith("http") && url != baseUrl) {
+                    urlsToScan.add(url)
+                }
+            }
+        }
+    }
+
+    private fun collectInlineScripts(
+        doc: Document,
+        foundM3u8: MutableSet<String>,
+        subtitlesFound: MutableSet<String>
+    ) {
+        for (script in doc.select("script")) {
+            val content = normalizeText(script.data())
+            if (content.isBlank()) continue
+            if (
+                content.contains("m3u8", true) ||
+                content.contains("playiri", true) ||
+                content.contains("playeriz", true) ||
+                content.contains("hls2", true)
+            ) {
+                extractFromText(content, foundM3u8, subtitlesFound)
+            }
+        }
+    }
+
+    private suspend fun isWorkingM3u8(url: String): Boolean {
+        return try {
+            val resp = app.get(url, headers = STREAM_HEADERS, referer = PLAYER_REFERER)
+            if (resp.code !in 200..299) return false
+            val text = resp.text.trimStart()
+            text.startsWith("#EXTM3U") ||
+                resp.headers["content-type"]?.contains("mpegurl", ignoreCase = true) == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+}
